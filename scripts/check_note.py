@@ -23,7 +23,10 @@ CALLOUT_TITLE_RE = re.compile(
     r"^\s*(Definition|Theorem|Lemma|Proposition|Corollary|Remark)\b"
 )
 CHINESE_RE = re.compile(r"^\s*(?:\*\*中文\*\*|中文)\s*[：:]")
-ANNOTATION_RE = re.compile(r"^\s*(?:即|要点)\s*[：:]")
+NOTE_LABEL_RE = re.compile(r"^\s*要点\s*[：:]\s*(.*)$")
+LEGACY_NOTE_LABEL_RE = re.compile(r"^\s*即\s*[：:]")
+TOP_BULLET_RE = re.compile(r"^-\s+\S")
+NESTED_BULLET_RE = re.compile(r"^\s+[-*+]\s+")
 HEADING_RE = re.compile(r"^(#{1,6})\s+\S")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 LEGACY_MATH_RE = re.compile(r"(?<!\\)\\[\(\)\[\]]")
@@ -284,6 +287,100 @@ def check_tables(
         i = j
 
 
+def check_annotation(
+    lines: list[str], code: list[bool], start: int, issues: list[Issue]
+) -> None:
+    """Validate one 要点 annotation block starting at line index *start*."""
+    n = len(lines)
+    line_no = start + 1
+    match = NOTE_LABEL_RE.match(lines[start])
+    if match is None:
+        return
+
+    rest = match.group(1).strip()
+    if rest:
+        nxt = start + 1
+        if nxt < n and not code[nxt] and TOP_BULLET_RE.match(lines[nxt]):
+            issues.append(
+                (
+                    "ERROR",
+                    nxt + 1,
+                    "多条要点时 '要点：' 必须单独成行，下面再列 '- ' 条目",
+                )
+            )
+        return
+
+    nxt = start + 1
+    if nxt >= n or code[nxt]:
+        issues.append(
+            ("ERROR", line_no, "'要点：' 后缺少 '- ' 列表条目；单条请直接写在要点：后")
+        )
+        return
+    if not lines[nxt].strip():
+        issues.append(("ERROR", line_no, "'要点：' 后应紧接 '- ' 条目，中间不能留空行"))
+        return
+    if NESTED_BULLET_RE.match(lines[nxt]):
+        issues.append(
+            ("ERROR", nxt + 1, "要点列表不能嵌套或缩进；每条应顶格以 '- ' 开头")
+        )
+        return
+    if not TOP_BULLET_RE.match(lines[nxt]):
+        issues.append(("ERROR", nxt + 1, "'要点：' 单独成行后应紧接 '- ' 列表条目"))
+        return
+
+    count = 0
+    shape_error = False
+    i = nxt
+    while i < n and not code[i]:
+        raw = lines[i]
+        stripped = raw.strip()
+        if not stripped:
+            j = i
+            while j < n and not code[j] and not lines[j].strip():
+                j += 1
+            if j < n and not code[j] and (
+                TOP_BULLET_RE.match(lines[j]) or NESTED_BULLET_RE.match(lines[j])
+            ):
+                issues.append(
+                    ("ERROR", j + 1, "要点列表条目之间不能空行；删除条目间的空行")
+                )
+                shape_error = True
+            break
+        if TOP_BULLET_RE.match(raw):
+            count += 1
+            i += 1
+            continue
+        if NESTED_BULLET_RE.match(raw):
+            issues.append(
+                ("ERROR", i + 1, "要点列表不能嵌套或缩进；每条应顶格以 '- ' 开头")
+            )
+            shape_error = True
+            i += 1
+            continue
+        if raw[:1].isspace():
+            issues.append(
+                ("ERROR", i + 1, "要点列表条目请单独成行；不要折行缩进或嵌套")
+            )
+            shape_error = True
+            i += 1
+            continue
+        if stripped.startswith("-"):
+            issues.append(
+                ("ERROR", i + 1, "要点列表条目应以 '- ' 开头（短横线后加空格）")
+            )
+            shape_error = True
+            i += 1
+            continue
+        break
+
+    if count == 1 and not shape_error:
+        issues.append(
+            ("ERROR", line_no, "只有一条要点时不要用列表；改为单行 '要点：……'")
+        )
+    elif count == 0 and not shape_error:
+        issues.append(("ERROR", line_no, "'要点：' 后缺少 '- ' 列表条目"))
+
+
 def check_callouts(
     lines: list[str], code: list[bool], issues: list[Issue]
 ) -> None:
@@ -375,7 +472,11 @@ def check_callouts(
                 or BLOCK_LABEL_RE.match(stripped)
             ):
                 break
-            if ANNOTATION_RE.match(lines[t]):
+            if NOTE_LABEL_RE.match(lines[t]):
+                annotation_found = True
+                check_annotation(lines, code, t, issues)
+                break
+            if LEGACY_NOTE_LABEL_RE.match(lines[t]):
                 annotation_found = True
                 break
             if t == k or (t > 0 and not lines[t - 1].strip()):
@@ -389,7 +490,7 @@ def check_callouts(
                 (
                     "WARN",
                     start + 1,
-                    "中文陈述后未找到以 '即：' 或 '要点：' 开头的批注（极短括号批注可忽略）",
+                    "中文陈述后未找到以 '要点：' 开头的随文批注（极短括号批注可忽略）",
                 )
             )
 
@@ -409,6 +510,14 @@ def check_headings_and_filler(
                 h1_lines.append(line_no)
             elif level >= 4:
                 issues.append(("WARN", line_no, "标题超过 ### 级；尽量压平层级"))
+        if LEGACY_NOTE_LABEL_RE.match(line):
+            issues.append(
+                (
+                    "ERROR",
+                    line_no,
+                    "旧批注标签 '即：' 不再使用；改为 '要点：'（多条用 '要点：' 加 '- ' 列表）",
+                )
+            )
         for pattern in FILLER_PATTERNS:
             if pattern.search(line):
                 issues.append(("ERROR", line_no, "出现对话寒暄或过程性废话"))
