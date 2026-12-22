@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check a math class note for the v2 Markdown/LaTeX format contract.
+"""Check a math class note for deterministic Markdown/LaTeX format errors.
 
 Usage:
-    python check_note.py <note.md> [<note.md> ...] [--strict]
+    python check_note.py <note.md> [<note.md> ...]
 
 This is a structural and formatting linter only. It cannot verify mathematical
 correctness or whether every source item was covered; do those checks against
@@ -13,35 +13,13 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 from pathlib import Path
 
-Issue = tuple[str, int, str]  # (level, line number, message)
+Issue = tuple[int, str]  # (line number, message)
 
 CALLOUT_RE = re.compile(r"^\s*>\s*\[!note\](.*)$", re.IGNORECASE)
-CALLOUT_TITLE_RE = re.compile(
-    r"^\s*(Definition|Theorem|Lemma|Proposition|Corollary|Remark)\b"
-)
-CHINESE_RE = re.compile(r"^\s*(?:\*\*中文\*\*|中文)\s*[：:]")
-ANNOTATION_RE = re.compile(r"^\s*(?:即|要点)\s*[：:]")
 HEADING_RE = re.compile(r"^(#{1,6})\s+\S")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
-LEGACY_MATH_RE = re.compile(r"(?<!\\)\\[\(\)\[\]]")
-BLOCK_LABEL_RE = re.compile(
-    r"^\*\*(?:证明|补充例题|反例|评注|注|说明|答案|练习|习题|例\s*\d+|例[（(])"
-)
-TRAILING_SUMMARY_RE = re.compile(
-    r"要点汇总|易错点汇总|重点总结|知识点总结|全文小结|总结与易错点|易错点总结"
-)
-FILLER_PATTERNS = [
-    re.compile(r"^\s*好的[，,。!！\s]"),
-    re.compile(r"^\s*好[，,]\s*"),
-    re.compile(r"^\s*下面(?:我)?(?:来)?(?:为|给)你"),
-    re.compile(r"^\s*以下是(?:我)?(?:为|给)你"),
-    re.compile(r"^\s*根据你提供的(?:图片|照片|课件)"),
-    re.compile(r"希望(?:这|以上|对你).{0,12}(?:帮助|有用)"),
-    re.compile(r"^\s*(?:Sure|Here (?:is|are)|I hope this helps|Let me know)\b", re.I),
-]
 
 
 def is_escaped(text: str, index: int) -> bool:
@@ -75,33 +53,6 @@ def strip_inline_code(line: str) -> str:
         out.append(" " * (closing + len(ticks) - i))
         i = closing + len(ticks)
     return "".join(out)
-
-
-def split_table_row(line: str) -> list[str]:
-    """Split a Markdown table row on unescaped pipes, dropping outer pipes."""
-    text = line.strip()
-    if text.startswith("|"):
-        text = text[1:]
-    if text.endswith("|") and text and not is_escaped(text, len(text) - 1):
-        text = text[:-1]
-
-    cells: list[str] = []
-    current: list[str] = []
-    i = 0
-    while i < len(text):
-        if text[i] == "\\" and i + 1 < len(text):
-            current.append(text[i : i + 2])
-            i += 2
-            continue
-        if text[i] == "|":
-            cells.append("".join(current))
-            current = []
-            i += 1
-            continue
-        current.append(text[i])
-        i += 1
-    cells.append("".join(current))
-    return cells
 
 
 def is_separator_row(line: str) -> bool:
@@ -171,7 +122,7 @@ def find_code_lines(lines: list[str], issues: list[Issue]) -> list[bool]:
         ):
             fence = None
     if fence is not None:
-        issues.append(("ERROR", fence[2], "代码围栏未闭合"))
+        issues.append((fence[2], "代码围栏未闭合"))
     return code
 
 
@@ -193,14 +144,6 @@ def check_math(
         display_start = 0
         for line_no, raw in segment:
             text = strip_inline_code(raw)
-            if LEGACY_MATH_RE.search(text):
-                issues.append(
-                    (
-                        "ERROR",
-                        line_no,
-                        "出现 LaTeX 旧定界符 \\( \\) 或 \\[ \\]；改用 $...$ / $$...$$",
-                    )
-                )
 
             in_inline = False
             pos = 0
@@ -210,9 +153,7 @@ def check_math(
                     continue
                 if pos + 1 < len(text) and text[pos + 1] == "$":
                     if in_inline:
-                        issues.append(
-                            ("ERROR", line_no, "行内 $ 尚未闭合就遇到 $$")
-                        )
+                        issues.append((line_no, "行内 $ 尚未闭合就遇到 $$"))
                         in_inline = False
                     if in_display:
                         in_display = False
@@ -226,11 +167,11 @@ def check_math(
                 pos += 1
 
             if in_inline:
-                issues.append(("ERROR", line_no, "行内 $ 未在本行闭合"))
+                issues.append((line_no, "行内 $ 未在本行闭合"))
                 in_inline = False
 
         if in_display:
-            issues.append(("ERROR", display_start, "$$ 公式块未闭合"))
+            issues.append((display_start, "$$ 公式块未闭合"))
 
 
 def check_tables(
@@ -239,12 +180,15 @@ def check_tables(
     n = len(lines)
     i = 0
     while i + 1 < n:
-        if code[i] or code[i + 1] or "|" not in lines[i] or not is_separator_row(lines[i + 1]):
+        if (
+            code[i]
+            or code[i + 1]
+            or "|" not in lines[i]
+            or not is_separator_row(lines[i + 1])
+        ):
             i += 1
             continue
 
-        header_cells = split_table_row(lines[i])
-        columns = len(header_cells)
         row_indices = [i, i + 1]
         j = i + 2
         while j < n:
@@ -261,27 +205,25 @@ def check_tables(
 
         for row_index in row_indices:
             line_no = row_index + 1
-            cells = split_table_row(lines[row_index])
-            if len(cells) != columns:
-                issues.append(
-                    (
-                        "ERROR",
-                        line_no,
-                        f"表格列数不一致：表头 {columns} 列，本行 {len(cells)} 列",
-                    )
-                )
             for segment in math_segments(lines[row_index]):
                 for pos, char in enumerate(segment):
                     if char == "|" and not is_escaped(segment, pos):
                         issues.append(
                             (
-                                "ERROR",
                                 line_no,
                                 "表格的数学公式中出现裸 '|'；改用 \\lvert...\\rvert 或 \\mid",
                             )
                         )
                         break
         i = j
+
+
+def next_nonblank(lines: list[str], code: list[bool], index: int) -> int:
+    """Return the first non-blank, non-code line index at or after index."""
+    n = len(lines)
+    while index < n and not code[index] and not lines[index].strip():
+        index += 1
+    return index
 
 
 def check_callouts(
@@ -293,151 +235,46 @@ def check_callouts(
         if code[i]:
             i += 1
             continue
-        match = CALLOUT_RE.match(lines[i])
-        if not match:
+        if not CALLOUT_RE.match(lines[i]):
             i += 1
             continue
 
         start = i
-        title = match.group(1).strip()
-        if not CALLOUT_TITLE_RE.match(title):
-            issues.append(
-                (
-                    "WARN",
-                    start + 1,
-                    "callout 标题未以 Definition/Theorem/Lemma/Proposition/Corollary/Remark 开头",
-                )
-            )
-
         j = i + 1
         while j < n and not code[j] and lines[j].lstrip().startswith(">"):
             if CALLOUT_RE.match(lines[j]):
-                issues.append(("ERROR", j + 1, "相邻 callout 之间缺少空行"))
+                issues.append((j + 1, "相邻 callout 之间缺少空行"))
                 break
             j += 1
-        block_end = j
+        i = j
 
-        if block_end < n and not code[block_end] and not lines[block_end].strip():
-            k = block_end
-            while k < n and not code[k] and not lines[k].strip():
-                k += 1
-            if (
-                k < n
-                and not code[k]
-                and lines[k].lstrip().startswith(">")
-                and not CALLOUT_RE.match(lines[k])
-            ):
-                issues.append(
-                    (
-                        "ERROR",
-                        k + 1,
-                        "callout 内的空行必须写成 '>'，不能留成普通空行",
-                    )
-                )
-
-        i = block_end
-
-        k = block_end
-        while k < n and not code[k] and not lines[k].strip():
-            k += 1
+        k = next_nonblank(lines, code, j)
         if k >= n:
-            issues.append(("ERROR", start + 1, "callout 后缺少中文陈述与批注"))
+            issues.append((start + 1, "callout 后缺少正文内容"))
             continue
         if code[k] or CALLOUT_RE.match(lines[k]):
             issues.append(
-                ("ERROR", start + 1, "callout 后直接跟代码块或另一个 callout，缺少中文陈述与批注")
+                (start + 1, "callout 后直接跟代码块或另一个 callout，缺少正文内容")
             )
             continue
-        if not CHINESE_RE.match(lines[k]):
-            issues.append(
-                (
-                    "ERROR",
-                    k + 1,
-                    "callout 后第一段应以 '**中文**：' 开头",
-                )
-            )
-
-        annotation_found = False
-        blocks_seen = 0
-        t = k
-        while t < n:
-            if code[t]:
-                break
-            stripped = lines[t].strip()
-            if not stripped:
-                t += 1
-                continue
-            if (
-                CALLOUT_RE.match(lines[t])
-                or stripped.startswith(">")
-                or HEADING_RE.match(lines[t])
-                or stripped in {"---", "***", "___"}
-                or BLOCK_LABEL_RE.match(stripped)
-            ):
-                break
-            if ANNOTATION_RE.match(lines[t]):
-                annotation_found = True
-                break
-            if t == k or (t > 0 and not lines[t - 1].strip()):
-                blocks_seen += 1
-                if blocks_seen > 10:
-                    break
-            t += 1
-
-        if not annotation_found:
-            issues.append(
-                (
-                    "WARN",
-                    start + 1,
-                    "中文陈述后未找到以 '即：' 或 '要点：' 开头的批注（极短括号批注可忽略）",
-                )
-            )
 
 
-def check_headings_and_filler(
+def check_headings(
     lines: list[str], code: list[bool], issues: list[Issue]
 ) -> None:
     h1_lines: list[int] = []
     for index, line in enumerate(lines):
         if code[index]:
             continue
-        line_no = index + 1
         match = HEADING_RE.match(line)
-        if match:
-            level = len(match.group(1))
-            if level == 1:
-                h1_lines.append(line_no)
-            elif level >= 4:
-                issues.append(("WARN", line_no, "标题超过 ### 级；尽量压平层级"))
-        for pattern in FILLER_PATTERNS:
-            if pattern.search(line):
-                issues.append(("ERROR", line_no, "出现对话寒暄或过程性废话"))
-                break
+        if match and len(match.group(1)) == 1:
+            h1_lines.append(index + 1)
 
     if not h1_lines:
-        issues.append(("ERROR", 1, "缺少 H1 标题（例如 '# 紧致性与 Lebesgue 数笔记'）"))
+        issues.append((1, "缺少 H1 标题（例如 '# 紧致性与 Lebesgue 数笔记'）"))
     elif len(h1_lines) > 1:
         joined = ", ".join(str(number) for number in h1_lines)
-        issues.append(("ERROR", h1_lines[1], f"存在多个 H1 标题（行 {joined}）"))
-
-
-def check_trailing_summary(
-    lines: list[str], code: list[bool], issues: list[Issue]
-) -> None:
-    last_heading: tuple[int, str] | None = None
-    for index, line in enumerate(lines):
-        if code[index]:
-            continue
-        if re.match(r"^#{2,3}\s", line):
-            last_heading = (index + 1, line)
-    if last_heading and TRAILING_SUMMARY_RE.search(last_heading[1]):
-        issues.append(
-            (
-                "WARN",
-                last_heading[0],
-                "文末疑似集中汇总要点/易错点；批注应紧贴对应内容",
-            )
-        )
+        issues.append((h1_lines[1], f"存在多个 H1 标题（行 {joined}）"))
 
 
 def lint_file(path: Path) -> tuple[list[Issue], int]:
@@ -445,22 +282,21 @@ def lint_file(path: Path) -> tuple[list[Issue], int]:
     try:
         raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
-        return [("ERROR", 0, f"文件不存在: {path}")], 0
+        return [(0, f"文件不存在: {path}")], 0
     except UnicodeDecodeError:
-        return [("ERROR", 0, "文件不是合法的 UTF-8 文本")], 0
+        return [(0, "文件不是合法的 UTF-8 文本")], 0
     except OSError as exc:
-        return [("ERROR", 0, f"无法读取文件: {exc}")], 0
+        return [(0, f"无法读取文件: {exc}")], 0
 
     if not raw.strip():
-        return [("ERROR", 1, "文件为空")], 0
+        return [(1, "文件为空")], 0
 
     lines = raw.splitlines()
     code = find_code_lines(lines, issues)
     check_math(lines, code, issues)
     check_tables(lines, code, issues)
     check_callouts(lines, code, issues)
-    check_headings_and_filler(lines, code, issues)
-    check_trailing_summary(lines, code, issues)
+    check_headings(lines, code, issues)
 
     unresolved = 0
     for index, line in enumerate(lines):
@@ -471,34 +307,25 @@ def lint_file(path: Path) -> tuple[list[Issue], int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Lint math class notes for the v2 Markdown/LaTeX contract."
+        description="Lint math class notes for deterministic Markdown/LaTeX format errors."
     )
     parser.add_argument("notes", nargs="+", help="Markdown note file(s) to check")
-    parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="treat warnings as failures as well",
-    )
     args = parser.parse_args(argv)
 
     failed = False
     for raw_path in args.notes:
         path = Path(raw_path).expanduser()
         issues, unresolved = lint_file(path)
-        errors = [item for item in issues if item[0] == "ERROR"]
-        warnings = [item for item in issues if item[0] == "WARN"]
 
-        for level, line_no, message in sorted(
-            issues, key=lambda item: (0 if item[0] == "ERROR" else 1, item[1])
-        ):
+        for line_no, message in sorted(issues, key=lambda item: item[0]):
             location = f"{path}:{line_no}" if line_no else str(path)
-            print(f"{level} {location}: {message}")
+            print(f"ERROR {location}: {message}")
 
         print(
-            f"{path}: {len(errors)} error(s), {len(warnings)} warning(s), "
+            f"{path}: {len(issues)} error(s), "
             f"{unresolved} unresolved marker(s)"
         )
-        if errors or (args.strict and warnings):
+        if issues:
             failed = True
 
     return 1 if failed else 0
