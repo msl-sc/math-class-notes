@@ -13,9 +13,7 @@
 
 **中文**：设 $(X,d)$ 是度量空间，$\mathcal{A}$ 是 $X$ 的一个开覆盖。若实数 $\delta>0$ 满足：对任意非空子集 $C\subseteq X$，只要 $\operatorname{diam}(C)<\delta$，就存在 $A\in\mathcal{A}$ 使得 $C\subseteq A$，则称 $\delta$ 是 $\mathcal{A}$ 的一个 **Lebesgue 数**（Lebesgue number）。
 
-要点：
-- 直观上，直径比 $\delta$ 还小的任意非空子集，都不会“横跨”多个开集，而是能被覆盖中的某一个成员整体装下。
-- 记号上，$\operatorname{diam}(C)=\sup\{d(x,y):x,y\in C\}$ 是 $C$ 的直径（diameter）。
+即：直径比 $\delta$ 还小的任意非空子集，都不会“横跨”多个开集，而是能被覆盖中的某一个成员整体装下。其中 $\operatorname{diam}(C)=\sup\{d(x,y):x,y\in C\}$ 是 $C$ 的直径（diameter）。
 
 > [!note] Theorem 1 (Lebesgue Number Lemma)
 > Every open cover of a compact metric space has a Lebesgue number.
@@ -43,7 +41,7 @@
 $$\mathcal{A}=\left\{\left(\frac{1}{n},1\right):n\ge 2\right\}.$$
 这是 $X$ 的一个开覆盖。任取 $\delta>0$，取 $0<\varepsilon<\min\{\delta,1\}$，并令 $C=(0,\varepsilon)$。则 $\operatorname{diam}(C)=\varepsilon<\delta$，但任何 $\left(\frac{1}{n},1\right)$ 都有正的下界 $\frac{1}{n}$，而 $C$ 含有任意接近 $0$ 的点，所以 $C$ 不被其中任何一个成员包含。因此 $\mathcal{A}$ 没有 Lebesgue 数。
 
-要点：失败的原因不是“集合太小”，而是 $C$ 总往 $0$ 的方向漏出去；$0$ 不在 $X$ 里，紧性被破坏了。
+即：失败的原因不是“集合太小”，而是 $C$ 总往 $0$ 的方向漏出去；$0$ 不在 $X$ 里，紧性被破坏了。
 
 **补充例题（在紧区间上直接验证）**：在 $X=[0,1]$ 上取开覆盖
 $$\mathcal{A}=\{(-0.1,\,0.1),\ (0.05,\,1.1)\}.$$
